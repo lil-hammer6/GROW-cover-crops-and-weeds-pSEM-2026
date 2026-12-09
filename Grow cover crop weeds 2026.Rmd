@@ -1,17 +1,17 @@
----
-title: "Cover crop weeds GROW 2026"
+  ---
+title: "An analytical framework for identifying context dependent weed responses to cover crop surface residues"
 author: "L Sencenbaugh"
 date: "2026-06-22"
 output:
   rmarkdown::html_document:
-    theme: hpstr
+    theme: journal
     editor_options: 
   chunk_output_type: console
 ---
 
 An analytical framework for identifying interaction effects that mediate cover crop surface residue and weed response relationships in IWM studies
 
-Authors: Lilly Sencenbaugh 1, John M. Wallace 1, Eugene Law 2, Muthu Bagavathiannan 3, Kevin 
+Authors: John M. Wallace 1, Lilly Sencenbaugh 1, Eugene Law 2, Muthu Bagavathiannan 3, Kevin 
 Bradley 4, Adam Davis 5, Wesley Everman 6, Michael Flessner 7, Nicholas Jordan 8, Lauren Lazaro 9, 
 John Lindquist 10, Jason Norsworthy 11, Mark VanGessel 12, and Steven B. Mirsky 13
 
@@ -71,7 +71,7 @@ library(performance) #checking aic and r2 values
 
 
 
-#### Import the data
+     #### Import the data
 
 ```{r    echo = TRUE, warning = FALSE}
 #setwd("~/CCHIT 2025")
@@ -107,9 +107,9 @@ cchit$ccbm_mg <- as.numeric(cchit$ccbm/1000)
 
 # 4 weeks
 
-itsbeen4weekssinceyoulookedatme <- read_csv("weed count data.csv") 
+wap4 <- read_csv("weed count data.csv") 
 
-wap4 <- as.data.frame(itsbeen4weekssinceyoulookedatme)
+wap4 <- as.data.frame(wap4)
 
 # setting factors and numbers
 wap4$state <- as.factor(wap4$state)
@@ -187,6 +187,9 @@ totals_joined <- totals_long %>% #combine!!!
 totals_weedy <- totals_joined %>% filter(herb.trmt != "Standard") #weedy totals not standard
 
 str(totals_weedy)
+
+
+mean((totals_weedy$total_ct1 + totals_weedy$total_ct2) == 0, na.rm = TRUE) * 100
 ```
 
 
@@ -221,7 +224,7 @@ rr_density <- group_means %>% #combine!
 
 rr_density <- as.data.frame(rr_density)
 
-rr_density <- rr_density %>%
+rr_density <- rr_density %>% # not all site years collected the exact same timeline because of logistical issues so we're filtering for the middle of the season
   dplyr :: filter(!(wap < 2), !(wap > 10)) #MID season
 
 str(rr_density) 
@@ -235,13 +238,15 @@ cchitnh <- subset(cchit, herb.trmt == "Weedy") # subset out herbicide treated
 cchitnh <- cchitnh %>%
   dplyr :: mutate(across(c(sy, plotID, term.trmt, herb.trmt), as.factor))
 
+mean(cchit$densityh == 0, na.rm = TRUE) * 100
+
+
 group_means <- cchitnh %>%
   dplyr :: group_by(state, year, sy, term.trmt, plotID, DPP, ccbm_mg) %>%
   dplyr :: summarize(
     mean_biomass = mean(densityh, na.rm = TRUE),
     .groups = "drop"
   ) 
-
 
 ref <- group_means %>% #basically repeating above but with density at harvest!
   dplyr :: filter(term.trmt == "No cover") %>%
@@ -254,32 +259,22 @@ ref <- ref %>%
  dplyr ::  mutate(block = substr(plotID, 2, 3))
 
 
-
+  
 rr_data <- group_means %>%
-  left_join(ref, by = "sy", suffix = c("", "_ref")) %>%
-  mutate(
-    RR = mean_biomass / ref_biomass,
-    lnrr1 = log(RR + 0.000001)
-  )
+  dplyr::left_join(ref, by = c("sy", "plotID"), suffix = c("", "_ref")) %>%
+  #dplyr::filter(!is.na(ref_biomass), !is.na(mean_biomass)) %>%
+  dplyr::mutate(RR = mean_biomass / ref_biomass) %>%
+  dplyr::select( -block_ref) 
+
+#rr_data[sapply(rr_data, is.infinite)] <- NA
+#rr_data <- na.omit(rr_data)
 
 
 rr_data$RR <- as.numeric(rr_data$RR)
 rr_data <- as.data.frame(rr_data)
 str(rr_data)
 
-rr_data$lnrr1 <- log(rr_data$RR + 0.000001) #log!
-
-
-
-# why are we losing site years?
-
-#sum(is.nan(group_means$mean_biomass))
-#group_means %>%
- # filter(is.nan(mean_biomass))
-#ref %>%
- # filter(is.nan(ref_biomass))
-
-# missing data (density)
+rr_data$lnrr1 <- log(rr_data$RR + 0.000001) 
 
 
 ```
@@ -299,6 +294,9 @@ rr_data <- rr_data %>%
 
 rr_density <- rr_density %>%
   dplyr::mutate(across(c(sy, plotID, block), as.character))
+
+rr_density <- rr_density %>% # not all site years collected the exact same timeline because of logistical issues so we're filtering for the middle of the season
+  dplyr :: filter(!(wap < 2), !(wap > 10)) #MID season
 
 rr_density_mean <- rr_density %>%
 dplyr::  group_by(sy, block, DPP, ccbm_mg) %>%
@@ -338,10 +336,10 @@ final_data$DPP_sc  <- scale(final_data$DPP)
 ```{r}
 mod1 <- lmer(ccbm_sc ~ DPP_sc + (DPP_sc | sy), data = final_data, na.action = na.omit) #slope correlated
 mod1a <- lmer(ccbm_sc ~ DPP_sc + (DPP_sc || sy), data = final_data) # uncorrelated random effects
-anova(mod1a, mod1) # correlated is better!
+anova(mod1a, mod1, REML = FALSE) # correlated is better!
 summary(mod1)
 
-Anova(mod1, type = "III", test = "Chisq")
+Anova(mod1, type = "III", test = "Chisq", REML = FALSE)
 ```
 
 
@@ -352,34 +350,37 @@ final_data1 <- final_data %>%
   filter(!is.na(lnRR_4WAP), !is.infinite(lnRR_4WAP), !is.nan(lnRR_4WAP)) 
 
 
-
 mod2 <- lmer(lnRR_4WAP ~ ccbm_sc + DPP_sc + (ccbm_sc | sy), data = final_data1, na.action = na.omit) #slope correlated
 mod2a <- lmer(lnRR_4WAP ~ ccbm_sc + DPP_sc + (ccbm_sc || sy), data = final_data1) # uncorrelated random effects
-anova(mod2a, mod2) 
+anova(mod2a, mod2, REML = FALSE) #not different
 
 
-mod2c <- lm(lnRR_4WAP ~ ccbm_sc, data = final_data1 )
+mod2c <- lm(lnRR_4WAP ~ ccbm_sc, data = final_data1, REML = FALSE)
 summary(mod2c)
 AIC(mod2c)
 r2(mod2c)
 
-mod2d <- lmer(lnRR_4WAP ~ ccbm_sc + (1 | sy), data = final_data1)
+mod2d <- lmer(lnRR_4WAP ~ ccbm_sc + (1 | sy), data = final_data1, REML = FALSE)
 summary(mod2d)
 AIC(mod2d)
 r2(mod2d)
 
-mod2b <- lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc | sy), data = final_data1) 
-summary(mod2b)
-r2(mod2b)
+mod2b <- lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc | sy), data = final_data1, REML = FALSE, control = lmerControl(
+    optimizer = "bobyqa",
+    optCtrl = list(maxfun = 100000)
+  )) 
+summary(mod2b) 
+r2(mod2b) 
 AIC(mod2b)
+VarCorr(mod2b)
 
-mod2e <- lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc || sy), data = final_data1) 
+mod2e <- lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc || sy), data = final_data1, REML = FALSE) 
 summary(mod2e)
 r2(mod2e)
 AIC(mod2e)
 
 
-anova(mod2b, mod2e)
+anova(mod2b, mod2e, REML = FALSE) #not different
 
 summary(mod2)
 VarCorr(mod2)
@@ -401,7 +402,7 @@ highest_common <- min(state_max$max_ccbm)
 #use this for the figure 
 state_year_summary <- final_data %>%
   group_by(state, year) %>%
-  summarise(
+  dplyr::summarise(
     mean_ccbm = mean(ccbm_mg, na.rm = TRUE),
     median_ccbm = median(ccbm_mg, na.rm = TRUE),
     max_ccbm = max(ccbm_mg, na.rm = TRUE),
@@ -414,7 +415,7 @@ state_year_summary <- final_data %>%
 #order from low to high by state
 state_order <- state_year_summary %>%
   group_by(state) %>%
-  summarise(state_mean = mean(mean_ccbm)) %>%
+  dplyr:: summarise(state_mean = mean(mean_ccbm)) %>%
   arrange(state_mean) %>%
   pull(state)
 
@@ -429,7 +430,7 @@ state_year_summary$sy <- interaction(state_year_summary$state, state_year_summar
 
 
 ```{r}
-#how to make jitter same for the points AND error bars
+
 
 jit <- position_jitter(width = 0, height = 0.2, seed = 13) #set seed to set jitter and error
 
@@ -438,7 +439,7 @@ yearmax <- ggplot(state_year_summary,
        aes(x = mean_ccbm, y = state, fill = state, shape = year)) +
   
   scale_shape_manual("Year", values = c(21, 22, 23, 24)) +
-  scale_fill_manual("Year", values = c(   "#F3DF6C", "#CEAB07", "#FAD510","#7294D4", "#B40F20","#C52E19","#FBA72A", "#972D15","#F11B00", "#85D4E3", "#046C9A")) + 
+  scale_fill_manual("Year", values = c("#F3DF6C", "#CEAB07", "#FAD510", "#7294D4", "#B40F20", "#C52E19",  "#FBA72A", "#972D15",  "#F11B00","#85D4E3","#046C9A")) + 
   
   geom_errorbar(aes(xmin = mean_ccbm - se_ccbm,
                   xmax = mean_ccbm + se_ccbm),
@@ -466,7 +467,7 @@ yearmax <- ggplot(state_year_summary,
        legend.box.margin = margin(-5, -5, -5, -5))+
   guides(col = guide_legend(nrow = 3, byrow = TRUE))
 
-#source("test_plot.R")
+
 yearmax
 
 #ggsave("yearaverages.png", width = 3.5, height = 3.5, units = "in", dpi = 300)
@@ -547,7 +548,7 @@ figure1b <-
  
 figure1b
 
-#save to make it look really pretty
+
 #ggsave("figure1b.png", width = 6, height = 2.5, units = "in", dpi = 300)
 
 ```
@@ -572,6 +573,8 @@ newdat1$pred <- predict(mod1, newdata = newdat1,
                          allow.new.levels = TRUE) # had to add this due to the missing site years in the model (that do show up in the full dataframe)
 
 newdat1$pred_pop <- predict(mod1, newdata = newdat1, re.form = NA)
+
+
 ```
 
 ```{r warning = FALSE}
@@ -633,7 +636,7 @@ figure1a <- ggplot() +
 
 figure1a
 
-#save to make it look really pretty
+
 #ggsave("figure1a.png", width = 6, height = 6, units = "in", dpi = 300)
 
 figure1 <- ggarrange(figure1a, figure1b)
@@ -643,10 +646,155 @@ figure1
 #ggsave("figure1.png", width = 6, height = 2.5, units = "in", dpi = 300)
 ```
 
+Same figure as above, axes more reasonable (not scaled!)
+
+```{r}
+# we want figures to have unscaled axes
+#but have lines still from the models
+
+final_data2$DPP_sc <- as.numeric(scale(final_data2$DPP))
+
+
+#unscale
+DPP_mean <- mean(final_data2$DPP, na.rm = TRUE)
+DPP_sd <- sd(final_data2$DPP, na.rm = TRUE)
+ccbm_mean <- mean(final_data2$ccbm_mg, na.rm = TRUE)
+ccbm_sd <- sd(final_data2$ccbm_mg, na.rm = TRUE)
+
+
+valid_sy <- unique(mod1@frame$sy)
+
+
+newdat1 <- expand.grid(
+  DPP_sc = seq(
+    min(final_data2$DPP_sc, na.rm = TRUE),
+    max(final_data2$DPP_sc, na.rm = TRUE),
+    length.out = 100
+  ),
+  sy = valid_sy
+)
+# had to add this due to the missing site years in the model (that do show up in the full dataframe)
+newdat1$sy <- factor(
+  newdat1$sy,
+  levels = levels(mod1@frame$sy)
+)
+
+newdat1$pred <- predict(
+  mod1,
+  newdata = newdat1,
+  re.form = NULL
+)
+
+#population
+newdat1$pred_pop <- predict(
+  mod1,
+  newdata = newdat1,
+  re.form = NA
+)
+```
+
+```{r warning = FALSE}
+pred_int <- predictInterval(
+  mod1,
+  newdata = newdat1,
+  level = 0.95,
+  n.sims = 1000,
+  stat = "mean",
+  include.resid.var = FALSE,
+  which = "fixed"
+)
+
+newdat1$fit <- pred_int$fit
+newdat1$lwr <- pred_int$lwr
+newdat1$upr <- pred_int$upr
+
+
+# again, for the axes
+#newdat1$DPP_original <- newdat1$DPP_sc * DPP_sd + DPP_mean 
+
+newdat1 <- newdat1 %>%
+  mutate(
+    # Original x-axis
+    DPP_original = DPP_sc * DPP_sd + DPP_mean,
+
+    # Original y-axis: population and site-year predictions
+    pred_original = pred * ccbm_sd + ccbm_mean,
+    pred_pop_original = pred_pop * ccbm_sd + ccbm_mean,
+    # Original y-axis: confidence interval
+    fit_original = fit * ccbm_sd + ccbm_mean,
+    lwr_original = lwr * ccbm_sd + ccbm_mean,
+    upr_original = upr * ccbm_sd + ccbm_mean
+  )
+```
+
+```{r}
+figure1a <- ggplot() +
+  geom_line(
+    data = newdat1,
+    aes(x = DPP_original, y = pred_original, color = sy),
+    linewidth = 0.75,
+    alpha = 0.4
+  ) +
+#pop line
+  geom_line(
+    data = newdat1,
+    aes(x = DPP_original, y = pred_pop_original),
+    color = "black",
+    linewidth = 1.5
+  ) +
+#population confidence interval
+  geom_ribbon(
+    data = newdat1,
+    aes(
+      x = DPP_original,
+      ymin = lwr_original,
+      ymax = upr_original
+    ),
+    fill = "gray30",
+    alpha = 0.4
+  ) +
+
+  scale_color_manual(values = c(
+    "#B40F20", "#B40F20",
+    "#7294D4", "#7294D4", "#7294D4", "#7294D4",
+    "#FAD510", "#FAD510", "#FAD510", "#FAD510",
+    "#C52E19", "#C52E19", "#C52E19",
+    "#046C9A", "#046C9A", "#046C9A",
+    "#F3DF6C", "#F3DF6C", "#F3DF6C", "#F3DF6C",
+    "#FBA72A", "#FBA72A", "#FBA72A", "#FBA72A",
+    "#F11B00", "#F11B00", "#F11B00",
+    "#CEAB07", "#CEAB07", "#CEAB07", "#CEAB07",
+    "#972D15", "#972D15", "#972D15", "#972D15",
+    "#85D4E3", "#85D4E3", "#85D4E3", "#85D4E3"
+  )) +
+
+  labs(
+    y = "CCSR biomass (Mg)",
+    x = "Termination timing (days pre-planting)",
+    color = "Site-year"
+  ) +
+
+  theme_light() +
+
+  theme(
+    axis.text.x = element_text(size = 10),
+    axis.text.y = element_text(size = 10),
+    axis.title.y = element_text(size = 10),
+    axis.title.x = element_text(size = 10),
+    legend.position = "none"
+  )
+
+figure1a
+figure1 <- ggarrange(figure1a, figure1b)
+#ggsave("figure1.png", width = 6, height = 2.5, units = "in", dpi = 300)
+```
+
+
 
 Resetting everything without the site-years missing density data
 
 Weed density mid-season
+
 
 ```{r warning = FALSE}
 group_means <- totals_weedy %>%
@@ -666,22 +814,27 @@ group_means <- group_means %>%
 ref <- ref %>%
   dplyr :: mutate(block = substr(plotID, 2, 3))
 
-rr_density <- group_means %>%
-  dplyr :: left_join(ref, by = c("sy", "block", "wap", "quadrat"), suffix = c("", "_ref")) %>%
-  dplyr :: filter(!is.na(ref_density), !is.na(mean_density)) %>%
-  dplyr :: mutate(
-    RR = ifelse(ref_density == 0, NA, mean_density / ref_density),
-    lnRR = log(RR + 0.000001) #psem needs help interpretting log (can't do it within psem code must be done prior)
-  ) %>%
-  dplyr::select(-plotID_ref) %>% # keep the main columns tidy 
-  filter(!is.na(lnRR), !is.infinite(lnRR), !is.nan(lnRR)) 
+
+rr_density <- group_means %>% #combine!
+  left_join(ref, by = c("sy", "block", "wap", "quadrat"), suffix = c("", "_ref")) %>% #added the _ref to tell apart for later
+  mutate(
+    RR = mean_density / ref_density,
+    lnRR = log(RR + 0.000001) #log response ratio
+  ) 
+
 
 rr_density <- as.data.frame(rr_density)
 
+rr_density <- rr_density %>% # not all site years collected the exact same timeline because of logistical issues so we're filtering for the middle of the season
+  dplyr :: filter(!(wap < 2), !(wap > 10)) #MID season
 
 
-str(rr_density)
+rr_density[sapply(rr_density, is.infinite)] <- NA
+rr_density <- na.omit(rr_density)
+
+str(rr_density) 
 ```
+
 Density at harvest
 
 ```{r warning = FALSE}
@@ -696,38 +849,42 @@ group_means <- cchitnh %>%
     .groups = "drop"
   ) 
 
-ref <- group_means %>%
-  dplyr::filter(term.trmt == "No cover") %>%
-  dplyr::rename(ref_biomass = mean_biomass) %>%
-   dplyr :: select(sy, plotID, ref_biomass)
-
 group_means <- group_means %>%
   dplyr::mutate(block = substr(plotID, 2, 3))  
 ref <- ref %>%
   dplyr::mutate(block = substr(plotID, 2, 3))
 
+
+ref <- group_means %>%
+  dplyr::filter(term.trmt == "No cover") %>%
+  dplyr::rename(ref_biomass = mean_biomass) %>%
+   dplyr :: select(sy, block, plotID, ref_biomass)
+
+
 rr_data <- group_means %>%
-  dplyr::left_join(ref, by = "sy", suffix = c("", "_ref")) %>%
-  dplyr::filter(!is.na(ref_biomass), !is.na(mean_biomass)) %>%
-  dplyr::mutate(RR = mean_biomass / ref_biomass) %>%
-  dplyr::select(-plotID_ref, -block_ref) 
+  dplyr::left_join(ref, by = c("sy", "block"), suffix = c("", "_ref")) %>%
+  #dplyr::filter(!is.na(ref_biomass), !is.na(mean_biomass)) %>%
+  dplyr::mutate(RR = mean_biomass / ref_biomass,
+                lnrr1 = log(RR + 0.00001))
 
-rr_data[sapply(rr_data, is.infinite)] <- NA
-rr_data <- na.omit(rr_data)
+#rr_data[sapply(rr_data, is.infinite)] <- NA
+#rr_data <- na.omit(rr_data)
 
 
-rr_data$RR <- as.numeric(rr_data$RR)
+
 rr_data <- as.data.frame(rr_data)
 str(rr_data)
 
-rr_data$lnrr <- log(rr_data$RR + 0.000001) 
+
+
 ```
 
 Making a new dataset with density at harvest and 4 weeks combined 
 
+
 ```{r}
 rr_data <- rr_data %>%
-  dplyr::rename(lnRR_harvest = lnrr)
+  dplyr::rename(lnRR_harvest = lnrr1)
 
 rr_density <- rr_density %>%
  dplyr:: rename(lnRR_4WAP = lnRR)
@@ -738,6 +895,9 @@ rr_data <- rr_data %>%
 rr_density <- rr_density %>%
   dplyr::mutate(across(c(sy, plotID, block), as.character))
 
+rr_density <- rr_density %>% # not all site years collected the exact same timeline because of logistical issues so we're filtering for the middle of the season
+  dplyr :: filter(!(wap < 2), !(wap > 10)) #MID season
+
 rr_density_mean <- rr_density %>%
 dplyr::  group_by(sy, block, DPP, ccbm_mg) %>%
 dplyr::  summarise(lnRR_4WAP = mean(lnRR_4WAP, na.rm = TRUE), .groups = "drop")
@@ -747,10 +907,12 @@ final_data <- rr_data %>%
 
 final_data$sy <- as.factor(final_data$sy)
 str(final_data)
+
+mean(final_data$RR == 0, na.rm = TRUE) * 100
 ```
 
 
-Removing specific outliers
+Checking extreme outliers
 ```{r, warning = FALSE}
 #x11()
 #plot(final_data$DPP, final_data$lnRR_4WAP, pch=19, cex=2, col="goldenrod")
@@ -763,7 +925,7 @@ Removing specific outliers
 
 # remove by row
 
-final_data <- subset(final_data, !(final_data$plotID %in% c("M73MW", "D73LW", "V02LW")))
+#final_data <- subset(final_data, !(final_data$plotID %in% c("M73MW", "D73LW", "V02LW")))
 
 ggplot(final_data, aes(x = DPP, y = lnRR_4WAP, color = state)) +
   geom_point(size = 2, alpha = 0.4) +
@@ -776,13 +938,16 @@ Scaling
 ```{r}
 final_data$ccbm_sc <- scale(final_data$ccbm_mg)
 final_data$DPP_sc  <- scale(final_data$DPP)
+
+final_data <- final_data %>%
+  filter(!is.na(lnRR_4WAP), !is.infinite(lnRR_4WAP), !is.nan(lnRR_4WAP)) 
 ```
 
 ### Model 1 (cover crop biomass ~ days pre planting)
 
 ```{r}
-mod1 <- lmer(ccbm_sc ~ DPP_sc + (DPP_sc | sy), data = final_data, na.action = na.omit) #slope correlated
-mod1a <- lmer(ccbm_sc ~ DPP_sc + (DPP_sc || sy), data = final_data) # uncorrelated random effects
+mod1 <- lmer(ccbm_sc ~ DPP_sc + (DPP_sc | sy), data = final_data, na.action = na.omit, REML = FALSE) #slope correlated
+mod1a <- lmer(ccbm_sc ~ DPP_sc + (DPP_sc || sy), data = final_data, REML = FALSE) # uncorrelated random effects
 anova(mod1a, mod1) # correlated is better!
 summary(mod1)
 Anova(mod1, type = "III", test = "Chisq")
@@ -799,14 +964,14 @@ ggplot(data.frame(eta = predict(mod1, type="link"), pearson = residuals(mod1, ty
 qqnorm(residuals)
 qqline(residuals, col="red")
 infIndexPlot(mod1, vars = "Cook")
-dotplot(ranef(mod1))
+dotplot(ranef(mod1))  
 ```
 
 ```{r, fig.height = 15, fig.width = 10}
 re <- ranef(mod1)$sy
 re_df <- re %>%
   tibble::rownames_to_column("sy") %>%
-  rename(rand_intercept = `(Intercept)`)
+  dplyr::rename(rand_intercept = `(Intercept)`)
 fix_int <- fixef(mod1)[1]
 re_df <- re_df %>%
   mutate(intercept = fix_int + rand_intercept)
@@ -835,22 +1000,23 @@ ggplot(final_data1, aes(x = DPP_sc.x, y = ccbm_sc)) +
 
 
 ```{r}
-mod2 <- lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc | sy), data = final_data, na.action = na.omit) #slope correlated
+mod2 <- lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc | sy), data = final_data, na.action = na.omit, REML = FALSE) #slope correlated and singularities!!!!
 
-summary(mod2)
-VarCorr(mod2)
-Anova(mod2, type = "III", test.statistic = "Chisq")
+mod2x <- lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc || sy), data = final_data, na.action = na.omit, REML = FALSE) 
+summary(mod2x)
+VarCorr(mod2x)
+Anova(mod2x, type = "III", test.statistic = "Chisq")
 ```
 
 
 ```{r}
-mod2 <- lmer(lnRR_4WAP ~ ccbm_sc + DPP_sc + (ccbm_sc | sy), data = final_data, na.action = na.omit) #slope correlated
-mod2a <- lmer(lnRR_4WAP ~ ccbm_sc + DPP_sc + (ccbm_sc || sy), data = final_data) # uncorrelated random effects
-anova(mod2a, mod2) # correlated is better!
+mod2 <- lmer(lnRR_4WAP ~ ccbm_sc + DPP_sc + (ccbm_sc | sy), data = final_data, na.action = na.omit, REML = FALSE) #slope correlated
+mod2a <- lmer(lnRR_4WAP ~ ccbm_sc + DPP_sc + (ccbm_sc || sy), data = final_data, REML = FALSE) # uncorrelated random effects
+anova(mod2a, mod2) # p > 0.05, most parsimonious better, and singularities in mod2
 
-summary(mod2)
-VarCorr(mod2)
-Anova(mod2, type = "III", test.statistic = "Chisq")
+summary(mod2a)
+VarCorr(mod2a)
+Anova(mod2a, type = "III", test.statistic = "Chisq")
 ```
 
 ```{r   fig.width = 5, fig.height = 5}
@@ -868,13 +1034,17 @@ dotplot(ranef(mod2))
 
 How do weeds decline as cover crop biomass goes up?
 
+2 Mg 
 ```{r}
 final_data$ccbm_sc <- as.numeric(scale(final_data$ccbm_mg))
 
 mod <- lm(lnRR_4WAP ~ ccbm_sc , data= final_data, na.action = na.omit)
-mod2 <- lmer(lnRR_4WAP ~ ccbm_sc  + (ccbm_sc | sy), data = final_data, na.action = na.omit) #slope correlated
-mod2a <- lmer(lnRR_4WAP ~ ccbm_sc  + (ccbm_sc || sy), data = final_data) # uncorrelated random effects
+mod2 <- lmer(lnRR_4WAP ~ ccbm_sc  + (ccbm_sc | sy), data = final_data, na.action = na.omit, REML = FALSE) #slope correlated
+mod2a <- lmer(lnRR_4WAP ~ ccbm_sc  + (ccbm_sc || sy), data = final_data, REML = FALSE) # uncorrelated random effects
 
+
+## uncorrelated and correlated borderline p value
+## correlated leads to singularities
 #previous version included DPP, removed here
 
 #first make 2Mg in the scaled scale
@@ -901,17 +1071,75 @@ percent_reduction_int <- (1 - RR_int) * 100 #percent reduction
 
 
 
-#correlated mixed model
-mod2 <- lmer(lnRR_4WAP ~ ccbm_sc +  (ccbm_sc | sy), data = final_data, na.action = na.omit) #slope correlated
+#non correlated mixed model
+mod2a <- lmer(lnRR_4WAP ~ ccbm_sc +  (ccbm_sc || sy), data = final_data, na.action = na.omit) #slope correlated
 
 
-pred_lnRR_corr <- predict(mod2, newdata = newdat, re.form = NA)
+pred_lnRR_corr <- predict(mod2a, newdata = newdat, re.form = NA)
 RR_corr <- exp(pred_lnRR_corr) #back transform the lnrr 
 percent_reduction_corr <- (1 - RR_corr) * 100 #percent reduction
+r2(mod2a)
+```
+
+Confidence interval
+
+```{r}
+#the scaling
+#final_data$ccbm_sc <- scale(final_data$ccbm_mg)
+#final_data$DPP_sc  <- scale(final_data$DPP)
+#the model
+#mod2a <- lmer(lnRR_4WAP ~ ccbm_sc +  (ccbm_sc || sy), data = final_data, na.action = na.omit)
+
+
+ccbm_mean <- mean(final_data$ccbm_mg, na.rm = TRUE)
+ccbm_sd   <- sd(final_data$ccbm_mg, na.rm = TRUE)
+
+ccbm_vals <- c(2) #2 Mg is the target 
+ccbm_sc_vals <- (ccbm_vals - ccbm_mean) / ccbm_sd #un-scale 
+
+model_sy <- unique(mod2a@frame$sy) #only want site years in the model
+
+newdata <- expand.grid(
+  sy = model_sy,
+  ccbm_sc = ccbm_sc_vals
+)
+
+newdata$biomass <- rep(c("2 Mg/ha"), 
+                       each = length(model_sy))
+
+
+newdata$fit_sy <- predict(mod2a, newdata = newdata, re.form = NULL)
+newdata$fit_pop <- predict(mod2a, newdata = newdata, re.form = NA)
+pred_population <- predictInterval(
+  mod2a,
+  newdata = newdata,
+  level = 0.95,
+  n.sims = 2000,
+  stat = "mean",
+  include.resid.var = FALSE,
+  which = "fixed"
+)
+# convert to %
+newdata$percent_sy  <- (1 - exp(newdata$fit_sy)) * 100
+newdata$percent_pop <- (1 - exp(newdata$fit_pop)) * 100
+
+newdata$pop_lwr <- (1 - exp(pred_population$upr)) * 100
+newdata$pop_upr <- (1 - exp(pred_population$lwr)) * 100
+
+pop_data <- data.frame(
+  sy = "Population",
+  percent_pop = unique(newdata$percent_pop)[1],
+  pop_lwr = unique(newdata$pop_lwr)[1], #lower pls
+  pop_upr = unique(newdata$pop_upr)[1] #upper pls
+)
 
 ```
 
 
+
+
+
+Exploratory
 
 1Mg
 
@@ -926,8 +1154,7 @@ mod2a <- lmer(lnRR_4WAP ~ ccbm_sc  + (ccbm_sc || sy), data = final_data) # uncor
 
 #first make 1Mg in the scaled scale
 ccbm_mean <- mean(final_data$ccbm_mg, na.rm = TRUE)
-ccbm_sd   <- sd(final_data$ccbm_mg, na.rm = TRUE)
-ccbm_sc_1mg <- (1 - ccbm_mean) / ccbm_sd #finding 2 but scaled
+ccbm_sd   <- sd(final_data$ccbm_mg, na.rm = TRUE) 
 
 newdat <- data.frame(
   ccbm_sc = ccbm_sc_1mg
@@ -940,7 +1167,7 @@ percent_reduction <- (1 - RR) * 100 #percent reduction
 
 # mixed model just intercept
 
-mod2c <- lmer(lnRR_4WAP ~ ccbm_sc  + ( 1 | sy), data = final_data) # uncorrelated random effects
+mod2c <- lmer(lnRR_4WAP ~ ccbm_sc  + ( 1 | sy), data = final_data) # random effects
 
 pred_lnRR_int <- predict(mod2c, newdata = newdat, re.form = NA)
 RR_int <- exp(pred_lnRR_int) #back transform the lnrr 
@@ -948,13 +1175,13 @@ percent_reduction_int <- (1 - RR_int) * 100 #percent reduction
 
 
 
-#correlated mixed model
+#non correlated mixed model
 final_data$ccbm_sc <- as.numeric(scale(final_data$ccbm_mg))
 final_data$DPP_sc  <- as.numeric(scale(final_data$DPP))
-mod2 <- lmer(lnRR_4WAP ~ ccbm_sc +  (ccbm_sc | sy), data = final_data, na.action = na.omit) #slope correlated
+mod2a <- lmer(lnRR_4WAP ~ ccbm_sc +  (ccbm_sc || sy), data = final_data, na.action = na.omit) #slope correlated
 
 
-pred_lnRR_corr <- predict(mod2, newdata = newdat, re.form = NA)
+pred_lnRR_corr <- predict(mod2a, newdata = newdat, re.form = NA)
 RR_corr <- exp(pred_lnRR_corr) #back transform the lnrr 
 percent_reduction_corr <- (1 - RR_corr) * 100 #percent reduction
 
@@ -997,13 +1224,13 @@ percent_reduction_int <- (1 - RR_int) * 100 #percent reduction
 
 
 
-#correlated mixed model
+#non correlated mixed model
 final_data$ccbm_sc <- as.numeric(scale(final_data$ccbm_mg))
 final_data$DPP_sc  <- as.numeric(scale(final_data$DPP))
-mod2 <- lmer(lnRR_4WAP ~ ccbm_sc +  (ccbm_sc | sy), data = final_data, na.action = na.omit) #slope correlated
+mod2a <- lmer(lnRR_4WAP ~ ccbm_sc +  (ccbm_sc || sy), data = final_data, na.action = na.omit) #slope correlated
 
 
-pred_lnRR_corr <- predict(mod2, newdata = newdat, re.form = NA)
+pred_lnRR_corr <- predict(mod2a, newdata = newdat, re.form = NA)
 RR_corr <- exp(pred_lnRR_corr) #back transform the lnrr 
 percent_reduction_corr <- (1 - RR_corr) * 100 #percent reduction
 ```
@@ -1018,51 +1245,49 @@ DPP -> ccbm
 ccbm -> lnrr_mid
 ```{r}
 psemDensity <- psem(
-  lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc | sy), data = final_data, na.action = na.omit),
+  lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc || sy), data = final_data, na.action = na.omit),
   lmer(ccbm_sc ~ DPP_sc + (DPP_sc | sy), data = final_data, na.action = na.omit)
 )
 
 dSep(psemDensity, .progressBar = FALSE)
-# p = 0.059
+# p = 0.49838121	
 fisherC(psemDensity)
-#Fisher's: 5.643 on 2 df, p = 0.06	
-summary(psemDensity)
+#Fisher's: 1.393	 on 2 df, p = 0.498	 original
+summary(psemDensity)  
 ```
 
-The p = 0.059 is very borderline. Moderate evidence of a missing pathway. 
 
-DPP -> ccbm 
-ccbm -> lnrr_mid
+
+
+Saturated model -- just for curiosity's sake
+
 ```{r}
 psemDensity1 <- psem(
-  lmer(lnRR_4WAP ~ ccbm_sc + DPP_sc + (ccbm_sc | sy), data = final_data, na.action = na.omit),
+  lmer(lnRR_4WAP ~ ccbm_sc + DPP_sc + (ccbm_sc || sy), data = final_data, na.action = na.omit),
   lmer(ccbm_sc ~ DPP_sc + (DPP_sc | sy), data = final_data, na.action = na.omit)
 )
 
 dSep(psemDensity1, .progressBar = FALSE)
 # saturated
 fisherC(psemDensity1)
-#Fisher's: 5.643 on 2 df, p = 0.06	
+# saturated
 summary(psemDensity1)
 ```
-
-
-Saturated model
-
+  
 
 
 ## Figure 3 c and d
 
 
 ```{r}
-mod2b <- lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc | sy), data = final_data) # remove dpp
+mod2b <- lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc || sy), data = final_data, na.action = na.omit) # no dpp
 summary(mod2b)
 r2(mod2b)
 AIC(mod2b)
 ```
 
 ```{r}
-mod2 <- lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc | sy), data = final_data) # remove dpp
+mod2 <- lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc || sy), data = final_data) 
 rd2 <- broom.mixed::tidy(mod2, effects = "ran_vals", conf.int = TRUE, response = TRUE)
 rd2 <- as.data.frame(rd2) 
 interceptd2 <- subset(rd2, term == "(Intercept)")
@@ -1095,8 +1320,9 @@ figure1d <-
                                 "#68180D", "#68180D", 
                                 "#023146", 
                                 "#AE8224",
-                                "#AE8224", "#AE8224",
-                                "#9D8206", "#9D8206","#9D8206",  
+                                "#AE8224", "#AE8224", "#AE8224",
+                                "#9D8206", "#9D8206", "#9D8206",  
+                                "#3F1309",  "#3F1309","#3F1309",
                                 "#266B7E", "#266B7E", "#266B7E", "#266B7E"))+
 
    scale_fill_manual(values = c("#7294D4", "#7294D4",  #delaware
@@ -1104,8 +1330,9 @@ figure1d <-
                                 "#C52E19", "#C52E19", #louisiana
                                 "#046C9A", #maryland
                                 "#F3DF6C", #minnesota
-                                "#FBA72A", "#FBA72A",#missouri
+                                "#FBA72A", "#FBA72A", "#FBA72A", #missouri
                                 "#CEAB07", "#CEAB07", "#CEAB07", #nebraska
+                                "#972D15", "#972D15", "#972D15",
                                 "#85D4E3", "#85D4E3", "#85D4E3", "#85D4E3")) +
   theme(
        axis.text.x = element_text(size=10), 
@@ -1131,11 +1358,10 @@ figure1d
 
 
 ```{r}
-
-mod2 <- lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc | sy), data = final_data) # remove dpp
+mod2 <- lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc || sy), data = final_data) 
 
 # am having issues with dropped site years sneaking back into df
-# in the dataframe we have lots of site years but in mod2 only 17 have enough observations
+# in the dataframe we have lots of site years but in mod2 only 21 have enough observations
 
 valid_sy <- unique(mod2@frame$sy) #just site years in mod2
 
@@ -1187,14 +1413,15 @@ figure1c <- ggplot() +
        y = "Weed density (LRR; 4 WAP)", 
        color = "Site-year") + 
   theme_light () + 
-  scale_color_manual(values = c("#7294D4", "#7294D4", #delaware
+  scale_color_manual(values = c("#7294D4", "#7294D4",  #delaware
                                 "#FAD510", "#FAD510", #illinois
                                 "#C52E19", "#C52E19", #louisiana
                                 "#046C9A", #maryland
                                 "#F3DF6C", #minnesota
-                                "#FBA72A", "#FBA72A",#missouri
+                                "#FBA72A", "#FBA72A", "#FBA72A", #missouri
                                 "#CEAB07", "#CEAB07", "#CEAB07", #nebraska
-                                "#85D4E3", "#85D4E3", "#85D4E3", "#85D4E3")) + #virginia
+                                "#972D15", "#972D15", "#972D15", #texas
+                                "#85D4E3", "#85D4E3", "#85D4E3", "#85D4E3")) +
  
    
   theme(
@@ -1216,6 +1443,125 @@ figure1bottom
 ```
 
 
+Figure from above but with un-scaled axes (for readability)
+
+```{r}
+# we want figures to have unscaled axes
+#but have lines still from the models
+
+final_data$ccbm_sc <- as.numeric(scale(final_data$ccbm_mg))
+
+ccbm_mean <- mean(final_data2$ccbm_mg, na.rm = TRUE)
+ccbm_sd <- sd(final_data2$ccbm_mg, na.rm = TRUE)
+
+
+valid_sy <- unique(mod2@frame$sy)
+
+
+newdat1 <- expand.grid(
+  ccbm_sc = seq(
+    min(final_data2$ccbm_sc, na.rm = TRUE),
+    max(final_data2$ccbm_sc, na.rm = TRUE),
+    length.out = 100
+  ),
+  sy = valid_sy
+)
+# had to add this due to the missing site years in the model (that do show up in the full dataframe)
+newdat1$sy <- factor(
+  newdat1$sy,
+  levels = levels(mod2@frame$sy)
+)
+
+newdat1$pred <- predict(
+  mod2,
+  newdata = newdat1,
+  re.form = NULL
+)
+
+#population
+newdat1$pred_pop <- predict(
+  mod2,
+  newdata = newdat1,
+  re.form = NA
+)
+```
+
+```{r warning = FALSE}
+pred_int <- predictInterval(
+  mod2,
+  newdata = newdat1,
+  level = 0.95,
+  n.sims = 1000,
+  stat = "mean",
+  include.resid.var = FALSE,
+  which = "fixed"
+)
+
+newdat1$fit <- pred_int$fit
+newdat1$lwr <- pred_int$lwr
+newdat1$upr <- pred_int$upr
+
+
+# again, for the axes
+newdat1$ccbm_original <- newdat1$ccbm_sc * ccbm_sd + ccbm_mean 
+```
+
+```{r}
+figure1c <- ggplot() +
+
+  #site-year lines colored
+  geom_line(
+    data = newdat1,
+    aes(x = ccbm_original, y = pred, color = sy),
+    linewidth = 0.75,
+    alpha = 0.4
+  ) +
+#pop line
+  geom_line(
+    data = newdat1,
+    aes(x = ccbm_original, y = pred_pop),
+    color = "black",
+    linewidth = 1.5
+  ) +
+#population confidence interval
+  geom_ribbon(
+    data = newdat1,
+    aes(x = ccbm_original, ymin = lwr, ymax = upr),
+    fill = "gray30",
+    alpha = 0.4
+  ) +
+
+    labs(x = "CCSR biomass (Mg)",
+       y = "Weed density (LRR; 4 WAP)", 
+       color = "Site-year") + 
+  theme_light () + 
+  scale_color_manual(values = c("#7294D4", "#7294D4",  #delaware
+                                "#FAD510", "#FAD510", #illinois
+                                "#C52E19", "#C52E19", #louisiana
+                                "#046C9A", #maryland
+                                "#F3DF6C", #minnesota
+                                "#FBA72A", "#FBA72A", "#FBA72A", #missouri
+                                "#CEAB07", "#CEAB07", "#CEAB07", #nebraska
+                                "#972D15", "#972D15", "#972D15", #texas
+                                "#85D4E3", "#85D4E3", "#85D4E3", "#85D4E3")) +
+ 
+   
+
+  theme(
+       axis.text.x = element_text(size=10), 
+        axis.text.y = element_text(size=10),
+        axis.title.y = element_text(size=10), 
+        axis.title.x = element_text(size=10),
+        legend.position = "none")
+
+figure1c
+figure1c <- ggarrange(figure1c, figure1d)
+#ggsave("figure1bottom.png", width = 6, height = 2.5, units = "in", dpi = 300)
+```
+
+
+
+
 
 ### Figure 4b
 
@@ -1224,26 +1570,27 @@ figure1bottom
 #final_data$ccbm_sc <- scale(final_data$ccbm_mg)
 #final_data$DPP_sc  <- scale(final_data$DPP)
 #the model
-#mod2 <- lmer(lnRR_4WAP ~ ccbm_sc + DPP_sc + (ccbm_sc | sy), data = final_data, na.action = na.omit)
+mod2 <- lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc || sy), data = final_data, na.action = na.omit)
 
 ccbm_mean <- mean(final_data$ccbm_mg, na.rm = TRUE)
 ccbm_sd   <- sd(final_data$ccbm_mg, na.rm = TRUE)
 
-DPP_mean <- mean(final_data$DPP, na.rm = TRUE)
-DPP_sd   <- sd(final_data$DPP, na.rm = TRUE)
+#DPP_mean <- mean(final_data$DPP, na.rm = TRUE)
+#DPP_sd   <- sd(final_data$DPP, na.rm = TRUE)
 
 ccbm_vals <- c(2) #common highest mean among sites yikes
 ccbm_sc_vals <- (ccbm_vals - ccbm_mean) / ccbm_sd #un-scale 
 
-DPP_val <- -14 #focus on 2 weeks pre planting
-DPP_sc_val <- (DPP_val - DPP_mean) / DPP_sd #un-scale
+#DPP_val <- -14 #focus on 2 weeks pre planting
+#DPP_sc_val <- (DPP_val - DPP_mean) / DPP_sd #un-scale
 
 model_sy <- unique(mod2@frame$sy) #site year
 
 newdata <- expand.grid(
   sy = model_sy,
-  ccbm_sc = ccbm_sc_vals,
-  DPP_sc = DPP_sc_val
+   # DPP_sc = DPP_sc_val,
+  ccbm_sc = ccbm_sc_vals
+
 )
 
 newdata$biomass <- rep(c("2 Mg/ha"), 
@@ -1329,46 +1676,52 @@ geom_errorbarh(data = pop_data,
     # site-year points
   geom_point(aes(x = percent_sy),
              shape = 21, size = 1.25, stroke = 0.7) +
-  
-    
-  scale_color_manual(values = c("#9D8206", #NE
-                                "#AE8224",#MN
-                                "#AE8224",#MO
-                                "#A18902",#IL
-                                "#266B7E",#VA
-                                "#023146", #DE
-                                "#A18902", #IL
-                                "#266B7E", #VA
-                                "#266B7E",#VA
-                                "#023146",#MD
-                                "#9D8206",#NE
-                                "#9D8206",#NE
-                                "#AE8224",#MO
-                                "#266B7E",#VA
-                                "#68180D", #LA
-                                "#023146",#DE
-                                "#68180D", #LA
-                                "black"))+
-  scale_fill_manual(values = c( "#CEAB07", #NE
-                               "#F3DF6C", #MN
-                               "#FBA72A", #MO
-                               "#FAD510", #IL
-                               "#85D4E3",  #VA
-                               "#7294D4", #DE
-                               "#FAD510", #IL
-                               "#85D4E3", #VA
-                               "#85D4E3", #VA
-                               "#046C9A", #MD
-                               "#CEAB07", 
+    scale_color_manual(values = c("#9D8206",#NE   ### order of sites is reversed
+                                 "#AE8224",#MO
+                                 "#3F1309", #TX
+                                 "#A18902", #IL
+                                 "#9D8206",#NE
+                                 "#266B7E",#VA
+                                 "#266B7E",#VA
+                                 "#266B7E",#VA
+                                 "#AE8224",#MN
+                                 "#023146", #DE
+                                 "#3F1309", #TX
+                                 "#A18902",#IL
+                                 "#AE8224",#MO
+                                 "#023146",#MD
+                                 "#AE8224",#MO
+                                 "#9D8206",#NE
+                                 "#266B7E",#VA
+                                 "#68180D", #LA
+                                 "#68180D", #LA
+                                 "#023146",#DE
+                                 "#3F1309", #TX
+                                 "black"))+
+    scale_fill_manual(values = c(
                                "#CEAB07", #NE
                                "#FBA72A", #MO
+                               "#972D15", #TX
+                               "#FAD510", #IL
+                               "#CEAB07", #NE 
+                               "#85D4E3",  #VA
+                               "#85D4E3", #VA
+                               "#85D4E3", #VA
+                               "#F3DF6C", #MN
+                               "#7294D4", #DE
+                               "#972D15", #TX
+                               "#FAD510", #IL
+                               "#FBA72A", #MO
+                               "#046C9A", #MD
+                               "#FBA72A", #MO
+                               "#CEAB07", #NE
                                "#85D4E3", #VA
                                "#C52E19", #LA
-                               "#7294D4",#DE
                                "#C52E19", #LA
+                               "#7294D4", #DE
+                               "#972D15", #TX
                                "black" #population
                                ))+
-  
   labs(x = "% reduction in weed density",
        y = "Site-Year") +
   
@@ -1393,10 +1746,23 @@ ggsave("percentdiff2mgall.png", width = 2.5, height = 2.5, units = "in", dpi = 3
 
 ### Figure 4c
 ```{r}
-dat <- na.omit(final_data[, c("lnRR_4WAP", "ccbm_sc", "DPP_sc")])
+dat <- na.omit(final_data[, c("lnRR_4WAP", "ccbm_sc", "DPP_sc", "sy")])
 
-y_resid <- resid(lm(lnRR_4WAP ~ ccbm_sc, data = dat))
-x_resid <- resid(lm(DPP_sc ~ ccbm_sc, data = dat))
+# because we lose some site years in the second model
+# we need to rebuild these models both from the same dataset 
+# this is the same as in the psem
+# but filtered so that the site years with missing density stuff
+# are also removed from the first model 
+
+mod1a <- lmer(ccbm_sc ~ DPP_sc + (DPP_sc || sy), data = dat, REML = FALSE)
+mod2a <- lmer(lnRR_4WAP ~ ccbm_sc + DPP_sc + (ccbm_sc || sy), data = dat, REML = FALSE) 
+
+#y_resid <- resid(lmer(lnRR_4WAP ~ ccbm_sc, data = dat))
+#x_resid <- resid(lmer(DPP_sc ~ ccbm_sc, data = dat))
+
+
+y_resid <- resid(mod2a)
+x_resid <- resid(mod1a)
 
 plot(x_resid, y_resid)
 
@@ -1441,7 +1807,7 @@ There will be 3 component models
 2. Weed density mid season ~ cover crop biomass
 1. Weed density end season ~ Weed density mid season
 
-Removing specific outliers
+Removing extreme outliers
 ```{r}
 #x11()
 #plot(final_data$DPP, final_data$lnRR_harvest, pch=19, cex=2, col="goldenrod")
@@ -1454,9 +1820,9 @@ Removing specific outliers
 
 # remove by row
 
-final_data <- subset(final_data, !(final_data$plotID %in% c("L92LW", "D93LW", "M86LW", "M04LW")))
+final_data <- subset(final_data, !(final_data$plotID %in% c("L92LW")))
 
-ggplot(final_data, aes(x = DPP, y = lnRR_4WAP, color = state)) +
+ggplot(final_data, aes(x = DPP, y = lnRR_harvest, color = state)) +
   geom_point(size = 2, alpha = 0.4) +
   geom_smooth(method = "lm", fullrange = TRUE, size = 1, alpha = 0.2) +
   theme_light()
@@ -1469,9 +1835,9 @@ Same as above model 1
 
 ```{r eval = FALSE}
 mod1 <- lmer(ccbm_sc ~ DPP_sc + (DPP_sc | sy), data = final_data, na.action = na.omit) #slope correlated
-mod1a <- lmer(ccbm_sc ~ DPP_sc + (DPP_sc || sy), data = final_data) # uncorrelated random effects
+mod1a <- lmer(ccbm_sc ~ DPP_sc + (DPP_sc || sy), data = final_data) # noncorrelated random effects
 anova(mod1a, mod1) # correlated is better!
-summary(mod1)
+summary(mod1) #no issues with singularities like in previous
 ```
 
 ### Model 4 (weeds mid ~ cover crop biomass)
@@ -1480,12 +1846,17 @@ Same as above model 2
 
 
 ```{r}
+final_data <- na.omit(final_data)
+final_data$lnRR_harvest <- as.numeric(final_data$lnRR_harvest)
+
+
 mod2 <- lmer(lnRR_4WAP ~ ccbm_sc + DPP_sc + (ccbm_sc | sy), data = final_data, na.action = na.omit) #slope correlated
 mod2a <- lmer(lnRR_4WAP ~ ccbm_sc + DPP_sc + (ccbm_sc || sy), data = final_data) # uncorrelated random effects
 anova(mod2a, mod2) # correlated is better!
 
 mod2b <- lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc | sy), data = final_data) # remove dpp
-anova(mod2b, mod2) # on the edge here
+#singularity
+anova(mod2b, mod2) #no difference
 
 summary(mod2)
 ```
@@ -1494,10 +1865,18 @@ summary(mod2)
 
 
 ```{r}
-mod5 <- lmer(lnRR_harvest ~ lnRR_4WAP + ccbm_sc + DPP_sc + (ccbm_sc | sy), data = final_data, na.action = na.omit)
+
+final_data$lnRR_harvest[!is.finite(final_data$lnRR_harvest)] <- NA 
+final_data <- final_data %>%
+  filter(!is.na(lnRR_4WAP), !is.infinite(lnRR_4WAP), !is.nan(lnRR_4WAP))  %>%
+  filter(!is.na(lnRR_harvest), !is.infinite(lnRR_harvest), !is.nan(lnRR_harvest)) 
+
+
+mod5 <- lmer(lnRR_harvest ~ lnRR_4WAP + ccbm_sc + DPP_sc + (ccbm_sc | sy), data = final_data, na.action = na.omit) 
 #slope correlated
 #singularity
 anova(mod5) # non significant ccbm fixed
+
 mod5b <- lmer(lnRR_harvest ~ lnRR_4WAP + DPP_sc + (ccbm_sc | sy),data = final_data) # remove ccbm
 anova(mod5b, mod5) # no difference
 anova(mod5b)
@@ -1505,8 +1884,8 @@ anova(mod5b)
 mod5 <- lmer(lnRR_harvest ~ lnRR_4WAP + ccbm_sc + DPP_sc + (ccbm_sc | sy),data = final_data) 
 mod5a <- lmer(lnRR_harvest ~ lnRR_4WAP + ccbm_sc + DPP_sc + (ccbm_sc || sy), data = final_data) # uncorrelated random effects
 #no singularity
-anova(mod5a, mod5) # correlated is better!
-#except we're still having singularities (but not lack of convergence)
+anova(mod5a, mod5) # no difference
+#except we're still having singularities but not lack of convergence (in both)
 
 summary(mod5)
 ```
@@ -1535,17 +1914,21 @@ ccbm -> lnrr_mid
 lnrr_mid -> lnrr_end
 ```{r}
 psemDensity2 <- psem(
-  lmer(lnRR_harvest ~ lnRR_4WAP + (ccbm_sc || sy), data = final_data, na.action = na.omit),
+  lmer(lnRR_harvest ~ lnRR_4WAP + (ccbm_sc | sy), data = final_data, na.action = na.omit),
   lmer(lnRR_4WAP ~ ccbm_sc + (ccbm_sc | sy), data = final_data, na.action = na.omit),
   lmer(ccbm_sc ~ DPP_sc + (DPP_sc | sy), data = final_data, na.action = na.omit)
 )
 
 dSep(psemDensity2, .progressBar = FALSE)
-#  p values v small
+#  p values large
 fisherC(psemDensity2)
-#Fisher's: 15.98 on 6 df, p = 0.014
+#Fisher's: 9.1 on 6 df, p = 0.168	
 summary(psemDensity2)
 ```
+
+
+
+Exploration's sake
 
 ```{r}
 psemDensity4 <- psem(
@@ -1555,9 +1938,9 @@ psemDensity4 <- psem(
 )
 
 dSep(psemDensity4, .progressBar = FALSE)
-# still small p value
+# 
 fisherC(psemDensity4)
-# Fisher's C 12.729	on 4 df p = 0.013	
+# 
 summary(psemDensity4)
 ```
 
@@ -1571,9 +1954,9 @@ psemDensity8 <- psem(
 )
 
 dSep(psemDensity8, .progressBar = FALSE)
-# 0.05
+# 
 fisherC(psemDensity8)
-# Fisher's C 5.924	on 2 df p = 0.05	
+#
 summary(psemDensity8)
 ```
 
@@ -1594,6 +1977,8 @@ fisherC(psemDensity7)
 # saturated
 summary(psemDensity7)
 ```
+
+Above models (after the first one, are just for exploration)
 
 
 
@@ -1627,7 +2012,7 @@ cchit$weedbmh_mg <- as.numeric(cchit$weedbmh/1000)
 cchit$weedbmt_mg <- as.numeric(cchit$weedbmt/1000)
 cchit$ccbm_mg <- as.numeric(cchit$ccbm/1000)
 
-cchith <- subset(cchit, herb.trmt == "Weedy") # subset 
+cchith <- subset(cchit, herb.trmt == "Standard") # subset 
 cchith$yield_mg <- as.numeric(cchith$yield/1000)
 cchith <- cchith %>%
  dplyr:: mutate(across(c(sy, plotID, term.trmt, herb.trmt), as.factor))
@@ -1674,6 +2059,7 @@ cchitnh <- subset(cchit, herb.trmt == "Weedy") # subset out herbicide treated
 cchitnh <- cchitnh %>%
   dplyr::mutate(across(c(sy, plotID, term.trmt, herb.trmt), as.factor))
 
+
 group_means <- cchitnh %>%
   dplyr::group_by(state, year, sy, term.trmt, plotID, DPP, ccbm_mg) %>%
   dplyr::summarize(
@@ -1681,33 +2067,28 @@ group_means <- cchitnh %>%
     .groups = "drop"
   ) 
 
+group_means <- group_means %>%
+  dplyr::mutate(block = substr(plotID, 2, 3))  
+
 ref <- group_means %>%
   dplyr::filter(term.trmt == "No cover") %>%
   dplyr::rename(ref_biomass = mean_biomass) %>%
-   dplyr :: select(sy, plotID, ref_biomass)
+   dplyr :: select(sy, block, plotID, ref_biomass)
 
-group_means <- group_means %>%
-  dplyr::mutate(block = substr(plotID, 2, 3))  
+
 ref <- ref %>%
   dplyr::mutate(block = substr(plotID, 2, 3))
 
+
 rr_data <- group_means %>%
-  dplyr::left_join(ref, by = "sy", suffix = c("", "_ref")) %>%
-  dplyr::filter(!is.na(ref_biomass), !is.na(mean_biomass)) %>%
-  dplyr::mutate(RR = mean_biomass / ref_biomass) %>%
-  dplyr::select(-plotID_ref, -block_ref) 
+  dplyr::left_join(ref, by = c("sy", "block"), suffix = c("", "_ref")) %>%
+  #dplyr::filter(!is.na(ref_biomass), !is.na(mean_biomass)) %>%
+  dplyr::mutate(RR = mean_biomass / ref_biomass,
+                lnrr1 = log(RR + 0.00001))
 
-rr_data[sapply(rr_data, is.infinite)] <- NA
-rr_data <- na.omit(rr_data)
-
-
-rr_data$RR <- as.numeric(rr_data$RR)
 rr_data <- as.data.frame(rr_data)
 str(rr_data)
-
-rr_data$lnrr <- log(rr_data$RR + 0.000001) 
 ```
-
 
 
 Making a new dataset with all combined
@@ -1720,7 +2101,7 @@ Making a new dataset with all combined
  # rename(lnRR_4WAP = lnRR)
 
 rr_data <- rr_data %>%
-  dplyr::rename(lnRR_harvest = lnrr)
+  dplyr::rename(lnRR_harvest = lnrr1)
 
 rr_yield <- rr_yield %>%
   dplyr::mutate(across(c(sy, plotID, block), as.character))
@@ -1745,7 +2126,15 @@ final_datay <- final_datay %>%
   left_join(rr_yield_mean, by = c("sy", "block", "DPP", "ccbm_mg"))
 
 str(final_datay)
+
+
+final_datay$lnRR_harvest[!is.finite(final_datay$lnRR_harvest)] <- NA 
+final_datay <- final_datay %>%
+  filter(!is.na(lnRR_4WAP), !is.infinite(lnRR_4WAP), !is.nan(lnRR_4WAP))  %>%
+  filter(!is.na(lnRR_harvest), !is.infinite(lnRR_harvest), !is.nan(lnRR_harvest)) 
+
 ```
+
 
 
 ### Model 9
@@ -1766,7 +2155,7 @@ mod2 <- lmer(lnRR_4WAP ~ ccbm_sc  + (ccbm_sc | sy), data = final_datay, na.actio
 ## Model 11 (lnrr harvest ~ lnrr mid)
 
 ```{r}
-mod5a <- lmer(lnRR_harvest ~ lnRR_4WAP + ccbm_sc + DPP_sc + (ccbm_sc || sy), data = final_datay)
+mod5a <- lmer(lnRR_harvest ~ lnRR_4WAP + ccbm_sc + DPP_sc + (ccbm_sc || sy), data = final_datay, na.action = na.omit)
 ```
 
 ## Model 11.5 (lnrr harvest ~ ccbm)
@@ -1775,8 +2164,8 @@ mod5a <- lmer(lnRR_harvest ~ lnRR_4WAP + ccbm_sc + DPP_sc + (ccbm_sc || sy), dat
 ```{r}
 mod11_5 <- lmer(lnRR_harvest ~ ccbm_sc  + (ccbm_sc || sy), data = final_datay)
 mod11_5a <- lmer(lnRR_harvest ~ ccbm_sc  + (ccbm_sc | sy), data = final_datay)
-anova(mod11_5, mod11_5a) # correlated is way better!
-summary(mod11_5a)
+anova(mod11_5, mod11_5a) # no difference
+summary(mod11_5a) 
 anova(mod11_5a)
 ```
 
@@ -1821,10 +2210,10 @@ anova(mod9a) #biggest p value is 4wap
 mod9b <- lmer(lnyield ~ lnRR_4WAP +  ccbm_sc + DPP_sc + (ccbm_sc | sy), data = final_datay)
 mod9c <- lmer(lnyield ~ lnRR_4WAP +  ccbm_sc + DPP_sc + (ccbm_sc || sy), data = final_datay)
 
-anova(mod9b, mod9c)
+anova(mod9b, mod9c) #no difference
 ```
 
-P-value >0.05 as such, best model is the most parsimonious.
+P-value >0.05 as such, best model is the most parsimonious (not correlated).
 
 
 ### PSEM
@@ -1835,14 +2224,14 @@ Only using weed density end-of-season
 ```{r}
 psemDensity2 <- psem(
   lmer(lnyield ~ lnRR_harvest + (ccbm_sc || sy), data = final_datay, na.action = na.omit),
-  lmer(lnRR_harvest ~ ccbm_sc + (ccbm_sc || sy), data = final_datay, na.action = na.omit),
+  lmer(lnRR_harvest ~ ccbm_sc + (ccbm_sc | sy), data = final_datay, na.action = na.omit),
   lmer(ccbm_sc ~ DPP_sc + (DPP_sc | sy), data = final_datay, na.action = na.omit)
 )
 
 dSep(psemDensity2, .progressBar = FALSE)
-# 2 p values v small
+# 1 p value v small
 fisherC(psemDensity2)
-#Fisher's: 55.917	on 6 df, p = 0
+#Fisher's: 9.725	on 6 df, p = 0.137	
 summary(psemDensity2)
 ```
 
@@ -1851,14 +2240,14 @@ summary(psemDensity2)
 ```{r}
 psemDensity3 <- psem(
   lmer(lnyield ~ lnRR_harvest + ccbm_sc + (ccbm_sc || sy), data = final_datay, na.action = na.omit),
-  lmer(lnRR_harvest ~ ccbm_sc + (ccbm_sc || sy), data = final_datay, na.action = na.omit),
+  lmer(lnRR_harvest ~ ccbm_sc + (ccbm_sc | sy), data = final_datay, na.action = na.omit),
   lmer(ccbm_sc ~ DPP_sc + (DPP_sc | sy), data = final_datay, na.action = na.omit)
 )
 
 dSep(psemDensity3, .progressBar = FALSE)
-# still small p values
+# still small p value
 fisherC(psemDensity3)
-#fishers c = 52.409, p < 0.001
+#fishers c = 7.875	, p = 0.096	
 summary(psemDensity3)
 ```
 
@@ -1866,7 +2255,7 @@ summary(psemDensity3)
 ```{r}
 psemDensity5 <- psem(
   lmer(lnyield ~ lnRR_harvest + ccbm_sc +  DPP_sc + (ccbm_sc || sy), data = final_datay, na.action = na.omit),
-  lmer(lnRR_harvest ~ ccbm_sc +  DPP_sc + (ccbm_sc || sy), data = final_datay, na.action = na.omit),
+  lmer(lnRR_harvest ~ ccbm_sc +  DPP_sc + (ccbm_sc | sy), data = final_datay, na.action = na.omit),
   lmer(ccbm_sc ~ DPP_sc + (DPP_sc | sy), data = final_datay, na.action = na.omit)
 )
 
@@ -1881,11 +2270,12 @@ summary(psemDensity5)
 ### Figure 5b 
 
 ```{r}
-mod9c <- lmer(lnyield ~ lnRR_harvest +  ccbm_sc + DPP_sc + (ccbm_sc | sy), data = final_datay) #doesn't work with non-correlated intercept and slope
-mod9b <- lmer(lnyield ~ lnRR_4WAP +  ccbm_sc + DPP_sc + (ccbm_sc | sy), data = final_datay) #psem needs complete pathways, removing sy without mid or end season density
+mod9c <- lmer(lnyield ~ lnRR_harvest +  ccbm_sc + DPP_sc + (ccbm_sc || sy), data = final_datay) #doesn't work with non-correlated intercept and slope
+mod9b <- lmer(lnyield ~ lnRR_4WAP +  ccbm_sc + DPP_sc + (ccbm_sc || sy), data = final_datay) #psem needs complete pathways, removing sy without mid or end season density
 
 valid_sy <- unique(mod9c@frame$sy) #just site years in mod2
-valid_sy <- unique(mod9b@frame$sy)
+#valid_sy <- unique(mod9c@frame$sy)
+
 
 newdat <- expand.grid(
   ccbm_sc = seq(min(final_datay$ccbm_sc, na.rm = TRUE),
@@ -1896,8 +2286,8 @@ newdat <- expand.grid(
   lnRR_4WAP = mean(final_datay$lnRR_4WAP, na.rm = TRUE), 
   sy = valid_sy
 )
-newdat$pred_sy <- predict(mod9b, newdata = newdat, re.form = NULL)
-newdat$pred_pop <- predict(mod9b, newdata = newdat, re.form = NA)
+newdat$pred_sy <- predict(mod9c, newdata = newdat, re.form = NULL)
+newdat$pred_pop <- predict(mod9c, newdata = newdat, re.form = NA)
 
 
 
@@ -1932,13 +2322,12 @@ figure5b_end <- ggplot() +
   theme_light () + 
   scale_color_manual(values = c("#7294D4", "#7294D4",   #delaware
                                 "#FAD510","#FAD510", #illinois
-                                "#C52E19",  #louisiana
+                                "#C52E19", "#C52E19", #louisiana
                                 "#046C9A",  #maryland
-                                "#F3DF6C", #minnesota
+                                
                                 "#FBA72A", "#FBA72A", #missouri
                                 "#CEAB07", "#CEAB07", "#CEAB07", #nebraska
-                                
-                                "#85D4E3", "#85D4E3", "#85D4E3")) + #virginia
+                                "#85D4E3", "#85D4E3","#85D4E3", "#85D4E3")) + #virginia
   theme(
        axis.text.x = element_text(size=10), 
         axis.text.y = element_text(size=10),
@@ -1962,5 +2351,96 @@ ggsave("figure_endseason.png", width = 2.5, height = 2, units = "in", dpi = 300)
 
 
 
+### NEW FROM REVIEWER
 
+
+
+
+
+
+```{r}
+
+mod9c <- lmer(lnyield ~ lnRR_harvest +  ccbm_sc + DPP_sc + (ccbm_sc || sy), data = final_datay)
+final_datay$ccbm_sc <- as.numeric(scale(final_datay$ccbm_mg))
+
+ccbm_mean <- mean(final_datay$ccbm_mg, na.rm = TRUE)
+ccbm_sd <- sd(final_datay$ccbm_mg, na.rm = TRUE)
+
+
+valid_sy <- unique(mod9c@frame$sy)
+
+
+newdat <- expand.grid(
+  ccbm_sc = seq(min(final_datay$ccbm_sc, na.rm = TRUE),
+                max(final_datay$ccbm_sc, na.rm = TRUE),
+                length.out = 100),
+  DPP_sc = mean(final_datay$DPP_sc, na.rm = TRUE),
+  lnRR_harvest = mean(final_datay$lnRR_harvest, na.rm = TRUE), 
+  lnRR_4WAP = mean(final_datay$lnRR_4WAP, na.rm = TRUE), 
+  sy = valid_sy
+)
+newdat$pred_sy <- predict(mod9c, newdata = newdat, re.form = NULL)
+newdat$pred_pop <- predict(mod9c, newdata = newdat, re.form = NA)
+
+
+
+pred_int2 <- predictInterval(
+  mod9c,
+  newdata = newdat,
+  level = 0.95, #seems fine
+  n.sims = 1000, #runs fast?? good enough
+  stat = "mean",
+  include.resid.var = FALSE,
+  which = "fixed"  # we only want the confidence interval for the population line not the site year lines
+)
+
+newdat$fit   <- pred_int2$fit
+newdat$lwr   <- pred_int2$lwr
+newdat$upr   <- pred_int2$upr
+
+
+
+
+figure5b_end <- ggplot() +
+  # Site-year lines (colored)
+  geom_line(data = newdat,
+            aes(x = ccbm_sc, y = pred_sy, color = sy),
+            size = 0.75, alpha = 0.4) +
+  geom_line(data = newdat,
+            aes(x = ccbm_sc, y = pred_pop),
+            color = "black", size = 1.5) +
+  geom_ribbon(data = newdat,
+            aes(x = ccbm_sc, ymin = lwr, ymax = upr),
+            fill = "gray30", alpha = 0.4) +
+  labs(x = "Cover crop biomass (Mg)",
+       y = "Soybean Yield (LRR)", 
+       color = "Site-year") + 
+  theme_light () + 
+  scale_color_manual(values = c("#7294D4", "#7294D4",   #delaware
+                                "#FAD510","#FAD510", #illinois
+                                "#C52E19", "#C52E19", #louisiana
+                                "#046C9A",  #maryland
+                                
+                                "#FBA72A", "#FBA72A", #missouri
+                                "#CEAB07", "#CEAB07", "#CEAB07", #nebraska
+                                "#85D4E3", "#85D4E3","#85D4E3", "#85D4E3")) + #virginia
+    theme(
+       axis.text.x = element_text(size=10), 
+        axis.text.y = element_text(size=10),
+        axis.title.y = element_text(size=10), 
+        axis.title.x = element_text(size=10),
+       legend.position = "bottom",
+       legend.spacing.x = unit(2, "pt"),
+       legend.text = element_text(size = 5),
+       legend.title = element_text(size = 7),
+       legend.key.size = unit(0.1, "cm"),
+       legend.key.spacing.y = unit(0.05, "cm"),
+       legend.box.margin = margin(-5, -5, -5, -5))+
+  guides(col = guide_legend(nrow = 3, byrow = TRUE, title.position = "top", title.hjust = 0.5))
+
+figure5b_end
+
+#work out some save details 
+ggsave("figure_endseason.png", width = 3.25, height = 3, units = "in", dpi = 300)
+```
 
